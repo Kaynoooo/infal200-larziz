@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling>=1.33"]
+build-backend = "hatchling.build"
+
+[project]
+name = "logisud"
+version = "1.0.0"
+description = "Delivery tracking for Logisud"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165,<1",
+    "uvicorn[standard]>=0.54",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+    "psycopg[binary]>=3.3,<4",
+    "psycopg-pool>=3.3,<4",
+    "prometheus-client>=0.26",
+    "python-multipart>=0.0.34",
+    "boto3>=1.44",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.29",
+    "mypy>=2.4,<3",
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "ruff>=0.17,<0.18",
+]
+
+[project.scripts]
+logisud = "logisud.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/logisud"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "ASYNC", "RUF", "PT"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["logisud"]
+untyped_calls_exclude = ["prometheus_client.multiprocess"]
+
+[[tool.mypy.overrides]]
+module = ["boto3", "botocore.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"

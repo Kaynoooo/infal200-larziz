@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Logisud Tracker</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="masthead">
+    <h1 id="title">Logisud Tracker</h1>
+    <dl class="meta">
+      <div><dt>host</dt><dd id="host">…</dd></div>
+      <div><dt>database</dt><dd id="database">…</dd></div>
+      <div><dt>storage</dt><dd id="storage">…</dd></div>
+      <div><dt>version</dt><dd id="version">…</dd></div>
+    </dl>
+  </header>
+
+  <main>
+    <p class="error" id="error" role="alert" hidden></p>
+
+    <section class="stats" id="stats" aria-label="Statistics"></section>
+
+    <section aria-labelledby="create-heading">
+      <h2 id="create-heading">New delivery</h2>
+      <form id="create-form" class="create">
+        <label><span>Customer</span><input name="customer" maxlength="120" autocomplete="off" required></label>
+        <label><span>From</span><input name="origin_city" maxlength="80" required></label>
+        <label><span>To</span><input name="destination_city" maxlength="80" required></label>
+        <label><span>Weight, kg</span><input name="weight_kg" type="number" step="0.01" min="0.01" max="30000" required></label>
+        <button type="submit">Create</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="list-heading">
+      <div class="list-head">
+        <h2 id="list-heading">Deliveries</h2>
+        <label class="filter"><span>Status</span>
+          <select id="status-filter">
+            <option value="">All</option>
+            <option value="pending">Pending</option>
+            <option value="in_transit">In transit</option>
+            <option value="delivered">Delivered</option>
+            <option value="incident">Incident</option>
+          </select>
+        </label>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Tracking</th>
+              <th>Customer</th>
+              <th>Route</th>
+              <th class="num">Weight</th>
+              <th>Created</th>
+              <th>Status</th>
+              <th>Photo</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="note" id="list-note"></p>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
