@@ -44,6 +44,11 @@ L'application se trouve dans `app/`, les documents du module dans `docs/`, et le
 | `compose.yaml` | Environnement local : application, base et données de production |
 | `.env.example` | Réglages facultatifs de l'environnement local, à copier en `.env` |
 | `.github/workflows/image.yml` | Construction et publication de l'image sur ghcr.io |
+| `scripts/server-up.sh` | Création chronométrée du serveur AWS de la mission 2 |
+| `scripts/server-user-data.sh` | Installation de Docker et lancement de l'application au premier démarrage du serveur |
+| `scripts/server-shell.sh` | Terminal sur le serveur par Session Manager, sans SSH |
+| `scripts/server-down.sh` | Suppression du serveur et de son pare-feu |
+| `docs/MISSION2.md` | Le serveur de la mission 2 en détail : étapes, choix, accès |
 
 ## Lancer l'application en local
 
@@ -75,3 +80,19 @@ Pour lancer l'image publiée plutôt que la construire :
 docker compose pull app
 docker compose up -d --no-build
 ```
+
+## Le serveur sur AWS (mission 2)
+
+L'application et sa base tournent sur un seul serveur EC2, créé par un script. Le lab doit être démarré, avec des identifiants AWS valides (voir [docs/LEARNER_LAB.md](docs/LEARNER_LAB.md)).
+
+```bash
+bash scripts/server-up.sh      # crée le serveur, affiche son adresse et le chronométrage
+bash scripts/server-shell.sh   # ouvre un terminal sur le serveur (Session Manager)
+bash scripts/server-down.sh    # supprime le serveur, à faire en fin de séance
+```
+
+- **Chronométrage.** `server-up.sh` mesure chaque étape et le total : 1 min 44 s lors de la dernière mesure.
+- **Accès.** Le pare-feu n'ouvre que le port 80. Le serveur n'a ni port SSH ni clé SSH : on l'administre par Session Manager, ce qui demande les identifiants AWS du compte. Personne d'autre que son titulaire ne peut donc l'administrer.
+- **Base.** Elle reçoit un mot de passe aléatoire, généré sur le serveur, et n'est pas joignable depuis internet.
+
+Le détail des étapes et des choix est dans [docs/MISSION2.md](docs/MISSION2.md).
