@@ -37,3 +37,41 @@ Le guide du module, [docs/GUIDE.md](docs/GUIDE.md), fait référence pour les mi
 ## Le dépôt
 
 L'application se trouve dans `app/`, les documents du module dans `docs/`, et le code OpenTofu de l'équipe dans `infra/`. `make check` vérifie le poste d'un membre de l'équipe, et vous pouvez ajouter vos propres cibles au `Makefile` racine. Organisez le reste comme vous l'entendez, et tenez ce README à jour pour qu'un nouvel arrivant s'y retrouve.
+
+| Fichier | Rôle |
+| --- | --- |
+| `app/Dockerfile` | Image de l'application |
+| `compose.yaml` | Environnement local : application, base et données de production |
+| `.env.example` | Réglages facultatifs de l'environnement local, à copier en `.env` |
+| `.github/workflows/image.yml` | Construction et publication de l'image sur ghcr.io |
+
+## Lancer l'application en local
+
+Depuis la racine du dépôt, avec Docker et Compose v2 :
+
+```bash
+docker compose up -d --build
+```
+
+L'application répond sur http://localhost:8000.
+
+- **Données.** Au premier démarrage, la base est chargée depuis `app/data/onprem-dump.sql` et les photos de `app/data/onprem-storage/` sont copiées dans le volume `photos`. La base et les photos vivent dans deux volumes nommés, `db-data` et `photos` : elles survivent à `docker compose down` comme aux redémarrages.
+- **Repartir de zéro.** `docker compose down -v` supprime les volumes. Au démarrage suivant, la base repart du dump.
+- **Reprise automatique.** `restart: unless-stopped` relance l'application ou la base si son processus s'arrête. Docker vérifie aussi `/health/live` toutes les 15 secondes, et `docker compose ps` affiche l'état de santé.
+- **Base.** Elle n'est pas exposée sur le poste, seule l'application la joint. Pour l'interroger : `docker compose exec db psql -U logisud`.
+- **Réglages.** Copiez `.env.example` en `.env` pour changer le mot de passe de la base, le port ou l'image. Le fichier `.env` ne se commite jamais.
+
+## L'image
+
+`app/Dockerfile` construit l'image en deux étapes : la première installe l'application dans un environnement virtuel, la seconde ne garde que cet environnement, sur `python:3.12-slim`. L'image tourne sous un utilisateur sans privilèges (uid 10001), sans `pip`, et Compose la lance en lecture seule, sans capacités Linux.
+
+À chaque push sur `main` qui touche `app/`, GitHub Actions publie l'image sur `ghcr.io/kaynoooo/infal200-larziz`, avec les étiquettes `latest` et `sha-<commit>`. Une pull request se contente de la construire, pour vérifier le `Dockerfile`.
+
+Pour que les serveurs puissent la télécharger sans identifiants, rendez le paquet public une fois, après sa première publication : sur GitHub, **Your profile**, **Packages**, `infal200-larziz`, **Package settings**, **Change visibility**, **Public**.
+
+Pour lancer l'image publiée plutôt que la construire :
+
+```bash
+docker compose pull app
+docker compose up -d --no-build
+```

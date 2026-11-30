@@ -1,0 +1,7 @@
+# Seuls pyproject.toml, README.md et src/ entrent dans l'image.
+*
+!pyproject.toml
+!README.md
+!src/
+**/__pycache__
+**/*.py[cod]
