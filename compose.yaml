@@ -1,42 +1,41 @@
-# Environnement local de Logisud Tracker : `docker compose up -d` depuis la racine du dépôt.
-# Les valeurs par défaut conviennent pour un poste de développement ;
-# pour les changer, copiez .env.example en .env (jamais commité).
-
 name: logisud
 
 services:
   db:
-    image: postgres:16
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: logisud
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-logisud}
       POSTGRES_DB: logisud
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?définissez POSTGRES_PASSWORD dans le fichier .env}
     volumes:
-      - db-data:/var/lib/postgresql/data
-      # Chargé une seule fois, quand le volume db-data est encore vide.
-      - ./app/data/onprem-dump.sql:/docker-entrypoint-initdb.d/10-onprem-dump.sql:ro
+      - pgdata:/var/lib/postgresql/data
+      # Exécuté une seule fois, quand le volume pgdata est vide
+      - ./app/data/onprem-dump.sql:/docker-entrypoint-initdb.d/01-onprem-dump.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U logisud -d logisud"]
       interval: 5s
       timeout: 3s
       retries: 10
-    # Pas de port publié : seule l'application joint la base, par le réseau interne de Compose.
 
-  # Copie les photos de production dans le volume des photos, puis s'arrête.
-  # Les fichiers sont recopiés à chaque démarrage, sans toucher aux photos ajoutées depuis.
+  # Copie les photos du datacenter dans le volume s'il est vide (comme le dump),
+  # puis les donne à l'utilisateur de l'application (uid 10001).
+  # $$ : un $ littéral, que Compose ne doit pas interpréter
   photos-init:
-    image: ${APP_IMAGE:-ghcr.io/kaynoooo/infal200-larziz:latest}
-    build: ./app
-    command: ["cp", "-R", "/seed/.", "/srv/logisud/storage/"]
+    image: alpine:3.22
     restart: "no"
-    read_only: true
+    command:
+      - sh
+      - -ec
+      - |
+        if [ -z "$$(ls -A /data/storage)" ]; then cp -a /seed/. /data/storage/; fi
+        chown -R 10001:10001 /data/storage
     volumes:
       - ./app/data/onprem-storage:/seed:ro
-      - photos:/srv/logisud/storage
+      - photos:/data/storage
 
   app:
-    image: ${APP_IMAGE:-ghcr.io/kaynoooo/infal200-larziz:latest}
+    image: ${APP_IMAGE:-ghcr.io/kaynoooo/infal200-larziz/logisud:latest}
     build: ./app
     restart: unless-stopped
     depends_on:
@@ -45,21 +44,14 @@ services:
       photos-init:
         condition: service_completed_successfully
     environment:
-      DATABASE_URL: postgresql://logisud:${POSTGRES_PASSWORD:-logisud}@db:5432/logisud
-      LOAD_ENDPOINT_ENABLED: ${LOAD_ENDPOINT_ENABLED:-false}
+      DATABASE_URL: postgresql://logisud:${POSTGRES_PASSWORD}@db:5432/logisud
+      STORAGE_DIR: /data/storage
+      LOAD_ENDPOINT_ENABLED: "true"
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "8000:8000"
     volumes:
-      - photos:/srv/logisud/storage
-    # Durcissement : système de fichiers en lecture seule (sauf /tmp et le volume des photos),
-    # aucune capacité Linux, pas d'élévation de privilèges.
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
+      - photos:/data/storage
 
 volumes:
-  db-data:
+  pgdata:
   photos:

@@ -1,7 +1,12 @@
-# Seuls pyproject.toml, README.md et src/ entrent dans l'image.
-*
-!pyproject.toml
-!README.md
-!src/
+# Tout ce qui n'a rien à faire dans l'image
+.venv
 **/__pycache__
 **/*.py[cod]
+.mypy_cache
+.pytest_cache
+.ruff_cache
+tests
+# Les données de production ne vont jamais dans l'image
+data
+storage
+.env

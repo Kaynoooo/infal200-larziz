@@ -1,45 +1,46 @@
-# Image de Logisud Tracker, construite en deux étapes :
-# l'étape « build » installe l'application dans un environnement virtuel,
-# l'étape finale ne garde que cet environnement, sans pip ni fichiers de build.
+# syntax=docker/dockerfile:1
 
-ARG PYTHON_VERSION=3.12
-
-FROM python:${PYTHON_VERSION}-slim AS build
+# ---------- Étape 1 : construction ----------
+# On installe l'application dans un environnement virtuel isolé.
+# Rien de cette étape (pip, cache, sources) ne part dans l'image finale.
+FROM python:3.12-slim AS build
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# Environnement virtuel sans pip : c'est le pip de l'image de base qui y installe l'application.
-RUN python -m venv --without-pip /opt/venv
+RUN python -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
 
+WORKDIR /src
+# README.md est requis par pyproject.toml (champ readme)
 COPY pyproject.toml README.md ./
 COPY src ./src
+RUN pip install .
 
-RUN pip --python /opt/venv/bin/python install .
-
-
-FROM python:${PYTHON_VERSION}-slim
+# ---------- Étape 2 : image finale ----------
+FROM python:3.12-slim
 
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    STORAGE_DIR=/srv/logisud/storage
+    STORAGE_DIR=/data/storage
 
-# Utilisateur sans privilèges : l'application n'a jamais besoin de root.
-RUN groupadd --system --gid 10001 logisud \
-    && useradd --system --uid 10001 --gid logisud --no-create-home --shell /usr/sbin/nologin logisud \
-    && mkdir -p /srv/logisud/storage \
-    && chown -R logisud:logisud /srv/logisud
+# Utilisateur sans privilèges, et dossier des photos qui lui appartient :
+# un volume vide monté ici hérite de ce propriétaire.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin logisud \
+ && mkdir -p /data/storage \
+ && chown -R logisud:logisud /data
 
 COPY --from=build /opt/venv /opt/venv
 
-WORKDIR /srv/logisud
+WORKDIR /app
 USER logisud
 
 EXPOSE 8000
 
-# Docker marque le conteneur « unhealthy » si le processus ne répond plus.
-HEALTHCHECK --interval=15s --timeout=3s --start-period=30s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
+# Pas de curl dans l'image slim : on interroge /health/live avec Python
+HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
 
+# Forme exec : le processus reçoit directement les signaux (arrêt propre)
 CMD ["logisud"]
