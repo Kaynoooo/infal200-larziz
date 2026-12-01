@@ -21,6 +21,9 @@ locals {
   # 10.20.1.0/25 couvre exactement les deux sous-réseaux App : seuls autorisés à joindre la base.
   app_tier_cidr = "10.20.1.0/25"
 
+  # 10.20.2.0/27 couvre exactement les deux sous-réseaux Data (base principale et réplica).
+  data_tier_cidr = "10.20.2.0/27"
+
   # Une NAT dans la zone a, ou une par zone (question ouverte de MISSION3.md, variable nat_per_zone).
   nat_zones = var.nat_per_zone ? ["a", "b"] : ["a"]
 }
@@ -136,7 +139,8 @@ resource "aws_route_table_association" "this" {
 }
 
 # Défense en profondeur sur l'étage Data (ACL stateless, comme sur une interface de routeur) :
-# n'entre que PostgreSQL depuis l'étage App, ne sort que la réponse vers l'étage App.
+# n'entre que PostgreSQL depuis l'étage App, ne sort que la réponse vers l'étage App,
+# et les deux sous-réseaux Data se parlent entre eux (réplication). Tout le reste est refusé.
 resource "aws_network_acl" "data" {
   vpc_id     = aws_vpc.main.id
   subnet_ids = [aws_subnet.this["data-a"].id, aws_subnet.this["data-b"].id]
@@ -150,6 +154,15 @@ resource "aws_network_acl" "data" {
     to_port    = 5432
   }
 
+  ingress {
+    rule_no    = 110
+    action     = "allow"
+    protocol   = "-1"
+    cidr_block = local.data_tier_cidr
+    from_port  = 0
+    to_port    = 0
+  }
+
   egress {
     rule_no    = 100
     action     = "allow"
@@ -157,6 +170,15 @@ resource "aws_network_acl" "data" {
     cidr_block = local.app_tier_cidr
     from_port  = 1024
     to_port    = 65535
+  }
+
+  egress {
+    rule_no    = 110
+    action     = "allow"
+    protocol   = "-1"
+    cidr_block = local.data_tier_cidr
+    from_port  = 0
+    to_port    = 0
   }
 
   tags = {

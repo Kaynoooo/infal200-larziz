@@ -1,10 +1,11 @@
-# Le serveur de la mission 2 (scripts/server-up.sh), placé dans l'étage App du réseau de la mission 3 :
-# sans IP publique, joignable seulement par le répartiteur de charge, administré par Session Manager.
-# La base tourne encore dans un conteneur sur ce serveur ; elle passera dans l'étage Data en mission 6.
+# Étage App de MISSION3.md : un serveur d'application dans App a et un dans App b,
+# derrière le répartiteur de charge. Sans IP publique, administrés par Session Manager.
+# Les deux utilisent la même base RDS (database.tf).
 
 locals {
-  # Port de l'application sur le serveur : APP_PORT=80 dans le .env écrit par server-user-data.sh.
+  # Port de l'application sur chaque serveur, celui que contrôle le répartiteur de charge.
   app_port = 80
+  image    = "ghcr.io/kaynoooo/infal200-larziz:latest"
 }
 
 # Dernière image Ubuntu 24.04 officielle, publiée par Canonical dans AWS.
@@ -14,15 +15,22 @@ data "aws_ssm_parameter" "ubuntu" {
 
 # Pas de paire de clés et pas d'IP publique : personne ne peut s'y connecter en SSH.
 resource "aws_instance" "app" {
+  for_each = local.zones
+
   ami                         = data.aws_ssm_parameter.ubuntu.insecure_value
   instance_type               = var.instance_type
   iam_instance_profile        = var.instance_profile
-  subnet_id                   = aws_subnet.this["app-${var.server_zone}"].id
+  subnet_id                   = aws_subnet.this["app-${each.key}"].id
   vpc_security_group_ids      = [aws_security_group.app.id]
   associate_public_ip_address = false
 
-  # Le même script de démarrage que server-up.sh ; le modifier recrée le serveur.
-  user_data                   = file("${path.module}/../scripts/server-user-data.sh")
+  # Script de démarrage avec l'adresse et le mot de passe de la base ; le modifier recrée les serveurs.
+  user_data = templatefile("${path.module}/app-user-data.sh.tftpl", {
+    db_host     = aws_db_instance.main.address
+    db_password = random_password.db.result
+    image       = local.image
+    app_port    = local.app_port
+  })
   user_data_replace_on_change = true
 
   # IMDSv2 obligatoire.
@@ -32,54 +40,58 @@ resource "aws_instance" "app" {
   }
 
   tags = {
-    Name = var.name
+    Name = "${var.name}-${each.key}"
   }
 
   lifecycle {
     # Canonical publie régulièrement une nouvelle image : elle sert aux prochains serveurs,
-    # sans remplacer celui qui tourne à chaque tofu apply.
+    # sans remplacer ceux qui tournent à chaque tofu apply.
     ignore_changes = [ami]
   }
 
-  # Le script de démarrage télécharge Docker et le dépôt : la sortie par la NAT doit être prête.
+  # Le script de démarrage télécharge Docker, le dépôt et l'image : la sortie par la NAT doit être prête.
   depends_on = [aws_route_table_association.this, aws_nat_gateway.this]
 }
 
-# Fait durer tofu apply jusqu'à ce que la plateforme soit utilisable : l'application répond
-# à travers le répartiteur de charge, puis le serveur est « Online » dans Session Manager.
+# Fait durer tofu apply jusqu'à ce que la plateforme soit utilisable : les deux serveurs sont
+# « healthy » dans le répartiteur, l'application répond, et Session Manager voit les deux serveurs.
 # `time tofu apply` donne alors la durée complète de reconstruction.
 resource "terraform_data" "app_ready" {
   count = var.wait_for_app ? 1 : 0
 
-  triggers_replace = [aws_instance.app.id]
+  triggers_replace = [for instance in aws_instance.app : instance.id]
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     command     = <<-EOT
       url="http://${aws_lb.app.dns_name}/health/live"
-      deadline=$(( $(date +%s) + 900 ))
+      deadline=$(( $(date +%s) + 1200 ))
+      fail() { echo "$1. Journal d'un serveur : sudo tail -50 /var/log/cloud-init-output.log" >&2; exit 1; }
 
-      echo "Attente de l'application sur $url (installation de Docker, puis contrôles du répartiteur)"
-      until curl -fs --max-time 5 "$url" >/dev/null; do
-        if [ "$(date +%s)" -ge "$deadline" ]; then
-          echo "L'application ne répond pas après 15 minutes. Journal : sudo tail -50 /var/log/cloud-init-output.log" >&2
-          exit 1
-        fi
+      echo "Attente des ${length(aws_instance.app)} serveurs en bonne santé dans le répartiteur"
+      until [ "$(aws elbv2 describe-target-health --region ${var.region} \
+          --target-group-arn ${aws_lb_target_group.app.arn} \
+          --query "length(TargetHealthDescriptions[?TargetHealth.State=='healthy'])" \
+          --output text | tr -d '\r')" = "${length(aws_instance.app)}" ]; do
+        [ "$(date +%s)" -ge "$deadline" ] && fail "Serveurs pas en bonne santé après 20 minutes"
         sleep 10
+      done
+
+      until curl -fs --max-time 5 "$url" >/dev/null; do
+        [ "$(date +%s)" -ge "$deadline" ] && fail "Le répartiteur ne répond pas"
+        sleep 5
       done
       echo "Application prête : $url"
 
-      echo "Attente de l'accès d'administration par Session Manager"
-      until [ "$(aws ssm describe-instance-information --region ${var.region} \
-          --filters Key=InstanceIds,Values=${aws_instance.app.id} \
-          --query 'InstanceInformationList[0].PingStatus' --output text | tr -d '\r')" = "Online" ]; do
-        if [ "$(date +%s)" -ge "$deadline" ]; then
-          echo "Le serveur ne s'est pas enregistré auprès de Session Manager après 15 minutes." >&2
-          exit 1
-        fi
-        sleep 5
+      for id in ${join(" ", [for instance in aws_instance.app : instance.id])}; do
+        until [ "$(aws ssm describe-instance-information --region ${var.region} \
+            --filters Key=InstanceIds,Values=$id \
+            --query 'InstanceInformationList[0].PingStatus' --output text | tr -d '\r')" = "Online" ]; do
+          [ "$(date +%s)" -ge "$deadline" ] && fail "$id absent de Session Manager"
+          sleep 5
+        done
+        echo "Session Manager prêt pour $id"
       done
-      echo "Session Manager prêt"
     EOT
   }
 
