@@ -49,6 +49,7 @@ L'application se trouve dans `app/`, les documents du module dans `docs/`, et le
 | `scripts/server-shell.sh` | Terminal sur le serveur par Session Manager, sans SSH |
 | `scripts/server-down.sh` | Suppression du serveur et de son pare-feu |
 | `docs/MISSION2.md` | Le serveur de la mission 2 en détail : étapes, choix, accès |
+| `docs/MISSION3.md` | Le réseau de la mission 3 : schéma, plages d'adresses et flux autorisés |
 
 ## Lancer l'application en local
 
