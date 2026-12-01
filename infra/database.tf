@@ -58,6 +58,9 @@ resource "aws_db_instance" "replica" {
   replicate_source_db = aws_db_instance.main.identifier
   instance_class      = var.db_instance_class
 
+  # Hérité de la base principale : le déclarer évite qu'OpenTofu veuille recréer le réplica.
+  storage_encrypted = true
+
   vpc_security_group_ids = [aws_security_group.db.id]
   availability_zone      = local.zones["b"]
   publicly_accessible    = false
