@@ -8,17 +8,12 @@ output "public_ip" {
   value       = aws_instance.app.public_ip
 }
 
-output "public_dns" {
-  description = "Nom DNS public de l'instance."
-  value       = aws_instance.app.public_dns
-}
-
 output "app_url" {
   description = "Adresse de l'application."
-  value       = "http://${aws_instance.app.public_ip}:${local.app_port}"
+  value       = "http://${aws_instance.app.public_ip}"
 }
 
-output "ssh_command" {
-  description = "Connexion d'administration (clé privée de la paire vockey, droits 400)."
-  value       = "ssh -i ~/.ssh/labsuser ec2-user@${aws_instance.app.public_ip}"
+output "shell_command" {
+  description = "Terminal sur le serveur par Session Manager (plugin Session Manager requis), sans SSH ni clé."
+  value       = "aws ssm start-session --target ${aws_instance.app.id}"
 }

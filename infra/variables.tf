@@ -4,56 +4,26 @@ variable "region" {
   default     = "us-east-1"
 }
 
-variable "availability_zone" {
-  description = "Zone de disponibilité du serveur ; on prend le sous-réseau par défaut de cette zone."
-  type        = string
-  default     = "us-east-1b"
-}
-
 variable "name" {
-  description = "Nom du serveur et de son groupe de sécurité."
+  description = "Nom du serveur et de son groupe de sécurité, le même que dans scripts/server-*.sh."
   type        = string
-  default     = "logisud-m2"
-}
-
-variable "ami_id" {
-  description = "AMI Amazon Linux 2023, figée pour reconstruire un serveur identique."
-  type        = string
-  default     = "ami-000d209a4fc9822c4"
+  default     = "logisud-server"
 }
 
 variable "instance_type" {
-  description = "Type d'instance EC2."
+  description = "Type d'instance EC2 (t3.small : 2 vCPU et 2 Go pour l'application et PostgreSQL)."
   type        = string
-  default     = "t3.micro"
-}
-
-variable "key_name" {
-  description = "Paire de clés SSH déjà présente dans le Learner Lab."
-  type        = string
-  default     = "vockey"
+  default     = "t3.small"
 }
 
 variable "instance_profile" {
-  description = "Profil d'instance fourni par le Learner Lab (on ne peut pas créer de rôle IAM)."
+  description = "Profil d'instance du Learner Lab ; son rôle LabRole permet l'enregistrement dans Session Manager."
   type        = string
   default     = "LabInstanceProfile"
 }
 
-variable "admin_cidrs" {
-  description = "Adresses autorisées en SSH (port 22), une par membre de l'équipe, en /32."
-  type        = list(string)
-
-  validation {
-    condition = length(var.admin_cidrs) > 0 && alltrue([
-      for cidr in var.admin_cidrs : can(cidrhost(cidr, 0)) && cidr != "0.0.0.0/0"
-    ])
-    error_message = "Donnez au moins une adresse au format CIDR (ex. 203.0.113.10/32), jamais 0.0.0.0/0."
-  }
-}
-
 variable "wait_for_app" {
-  description = "Si true, tofu apply attend que l'application réponde sur /health/live (nécessite bash et curl)."
+  description = "Si true, tofu apply attend que l'application réponde et que Session Manager voie le serveur (nécessite bash, curl et l'AWS CLI)."
   type        = bool
   default     = true
 }

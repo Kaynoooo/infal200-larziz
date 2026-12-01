@@ -4,68 +4,66 @@ Code OpenTofu de Logisud Tracker. `tofu apply` lancé depuis ce dossier construi
 
 ## Mission 2 : un serveur EC2
 
+Le code décrit le même serveur que `scripts/server-up.sh` (voir [MISSION2.md](../docs/MISSION2.md)) : même image, même type, même pare-feu et même script de démarrage, `scripts/server-user-data.sh`, partagé entre les deux.
+
 | Fichier | Contenu |
 | --- | --- |
 | `versions.tf` | Version d'OpenTofu, fournisseur AWS, région, étiquettes communes |
-| `variables.tf` | Réglages du serveur (type, AMI, zone, paire de clés, adresses d'administration) |
-| `main.tf` | VPC et sous-réseau par défaut, groupe de sécurité, instance EC2, attente de l'application |
-| `outputs.tf` | Adresse de l'application, IP, DNS, commande SSH |
-| `mission2/user-data.sh` | Script de démarrage : Docker, puis les conteneurs `db` et `app` |
-| `terraform.tfvars.example` | Modèle des valeurs à fournir |
+| `variables.tf` | Nom, type d'instance, profil d'instance |
+| `main.tf` | Image Ubuntu, VPC par défaut, groupe de sécurité, instance EC2, attente du serveur |
+| `outputs.tf` | Adresse de l'application, IP, commande Session Manager |
+| `terraform.tfvars.example` | Valeurs que l'on peut changer, aucune n'est obligatoire |
 
 Ce qui est créé :
 
 | Ressource | Valeur |
 | --- | --- |
-| Instance `logisud-m2` | Amazon Linux 2023 (`ami-000d209a4fc9822c4`), `t3.micro`, paire `vockey`, profil `LabInstanceProfile`, 8 Gio gp3, IMDSv2 obligatoire |
-| Réseau | VPC par défaut, sous-réseau par défaut de `us-east-1b`, IP publique |
-| Groupe de sécurité `logisud-m2` | TCP 8000 ouvert à tous (application), TCP 22 réservé aux adresses de `admin_cidrs`, sortie libre |
+| Instance `logisud-server` | Dernière Ubuntu 24.04 de Canonical, `t3.small`, profil `LabInstanceProfile`, **sans paire de clés**, IMDSv2 obligatoire |
+| Groupe de sécurité `logisud-server` | TCP 80 ouvert à tous, aucun port d'administration, sortie libre |
+| Réseau | VPC par défaut, IP publique |
 
 ## Déployer
 
-Prérequis : le lab est démarré, `aws sts get-caller-identity` répond (voir [LEARNER_LAB.md](../docs/LEARNER_LAB.md)), `tofu`, `bash` et `curl` sont installés (WSL ou Linux).
+Prérequis : le lab est démarré, `aws sts get-caller-identity` répond (voir [LEARNER_LAB.md](../docs/LEARNER_LAB.md)), `tofu`, `bash`, `curl` et l'AWS CLI sont installés (WSL ou Linux).
 
 ```bash
 cd infra
-cp terraform.tfvars.example terraform.tfvars   # puis mettez vos adresses dans admin_cidrs
 tofu init
 time tofu apply
 ```
 
-`tofu apply` ne rend la main que lorsque l'application répond sur `/health/live` : la durée affichée par `time` est celle de la reconstruction complète. Les sorties donnent l'adresse de l'application et la commande SSH.
+`tofu apply` ne rend la main que lorsque l'application répond sur `/health/live` et que le serveur est « Online » dans Session Manager : la durée affichée par `time` est celle de la reconstruction complète.
 
 ```bash
 tofu output app_url
-$(tofu output -raw ssh_command)
+curl -fsS "$(tofu output -raw app_url)/health/live"
 ```
 
-## Durée de reconstruction
+## Administrer : Session Manager
 
-Mesure du 1er décembre 2026, `tofu apply` dans un compte où le serveur n'existe pas :
+Le serveur n'a ni port SSH ouvert, ni clé SSH. Il faut des identifiants AWS valides pour ce compte, puis :
 
-| Étape | Durée |
-| --- | --- |
-| Groupe de sécurité | 20 s |
-| Règles du pare-feu et lancement de l'instance | 16 s |
-| Installation de Docker, téléchargement des images, démarrage des conteneurs | 1 min 34 s |
-| **Total, jusqu'à ce que `/health/live` réponde** | **environ 2 min 10 s** |
+```bash
+$(tofu output -raw shell_command)
+```
 
-L'essentiel du temps est passé sur le serveur lui-même, dans `mission2/user-data.sh` (mise à jour des paquets, Docker, images).
-
-## Administrer
-
-Seules les adresses listées dans `admin_cidrs` atteignent le port 22, et il faut la clé privée de la paire `vockey` (`~/.ssh/labsuser`, droits 400). Pour ajouter un membre de l'équipe, ajoutez son adresse en `/32` puis relancez `tofu apply` : seul le groupe de sécurité change.
+Il faut une fois le plugin Session Manager sur le poste ([installation](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)). Sans plugin : console AWS, **EC2**, l'instance `logisud-server`, **Connect**, onglet **Session Manager**.
 
 Sur le serveur :
 
 ```bash
-sudo docker ps                                  # état des conteneurs
-sudo tail -50 /var/log/cloud-init-output.log    # journal du script de démarrage
+sudo docker compose -f /opt/logisud/compose.yaml ps   # état des conteneurs
+sudo tail -50 /var/log/cloud-init-output.log           # journal de l'installation
 ```
+
+## Scripts ou OpenTofu
+
+Les deux créent le même serveur avec le même nom : `scripts/server-shell.sh` fonctionne aussi sur un serveur créé par OpenTofu. Pour un serveur créé par OpenTofu, supprimez-le avec `tofu destroy` plutôt qu'avec `scripts/server-down.sh`, sinon OpenTofu ne sait plus ce qui existe.
 
 ## À savoir avec le Learner Lab
 
-- À la fin de la session, l'instance s'arrête puis redémarre au prochain **Start Lab**. Les conteneurs repartent seuls (`--restart unless-stopped`), mais l'adresse IP publique change : `tofu apply -refresh-only` met les sorties à jour.
-- Modifier `mission2/user-data.sh` recrée le serveur au prochain `tofu apply`, et les données de la base sont perdues.
+- À la fin de la session, l'instance s'arrête puis redémarre au prochain **Start Lab**. Les conteneurs repartent seuls (`restart: unless-stopped`), mais l'adresse IP publique change : `tofu apply -refresh-only` met les sorties à jour.
+- Une nouvelle image Ubuntu ne remplace pas le serveur qui tourne : elle sert au prochain serveur créé.
+- Modifier `scripts/server-user-data.sh` recrée le serveur au prochain `tofu apply`, et les données de la base sont perdues.
 - En fin de séance : `tofu destroy`.
 - L'état (`terraform.tfstate`) reste sur le poste de celui qui a lancé `tofu apply` et ne va jamais dans Git.
