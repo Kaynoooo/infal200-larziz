@@ -2,7 +2,7 @@
 
 Dans le datacenter, la base n'était joignable que depuis le serveur web, derrière un pare-feu. Sur AWS, Logisud attend au moins le même niveau d'isolement, et la plateforme doit survivre à la perte d'une zone de disponibilité.
 
-**État :** plan réseau proposé par l'équipe. Il n'est pas encore construit dans `infra/`.
+**État :** construit en OpenTofu dans [`infra/`](../infra/README.md). `tofu apply` crée tout le schéma : répartiteur de charge dans Public a et b, un serveur d'application dans App a et un dans App b, base RDS PostgreSQL principale dans Data a et son réplica dans Data b. `tofu destroy` supprime tout.
 
 ## Le schéma
 
@@ -12,7 +12,7 @@ Trois étages de sous-réseaux (public, application, base), doublés dans deux z
 flowchart TB
     internet(["Internet"])
 
-    subgraph vpc["VPC logisud · 10.20.0.0/23"]
+    subgraph vpc["VPC logisud · 10.20.0.0/22"]
         direction TB
         igw["Internet gateway"]
         subgraph za["Zone a · us-east-1a"]
@@ -116,4 +116,17 @@ Le 3e octet garde un sens : 0 pour le public, 1 pour l'application, 2 pour la ba
 ## Questions ouvertes
 
 - La plage du datacenter de Logisud n'est pas connue. `10.20.0.0/22` ne doit pas la chevaucher, sinon un VPN entre les deux deviendrait impossible pendant la migration (mission 8).
-- Une NAT ou une NAT par zone : arbitrage entre coût et résistance à la perte d'une zone, à trancher en équipe.
+- Une NAT ou une NAT par zone : arbitrage entre coût et résistance à la perte d'une zone, à trancher en équipe. Le code crée une seule NAT, dans la zone a ; `nat_per_zone = true` en crée une par zone.
+
+## Vérifier sur la plateforme
+
+Après `tofu apply` dans `infra/` :
+
+```bash
+curl -fsS "$(tofu output -raw app_url)/api/stats"       # l'application répond par le répartiteur, 500 livraisons
+tofu output app_servers                                  # deux serveurs, adresses privées en 10.20.1.x seulement
+tofu output db_endpoint db_replica_endpoint              # base principale (Data a) et réplica (Data b)
+tofu output subnets                                      # les six sous-réseaux et leurs plages
+aws ec2 describe-route-tables --filters Name=tag:Name,Values=logisud-data \
+  --query 'RouteTables[].Routes[].DestinationCidrBlock'  # étage Data : seulement la route locale 10.20.0.0/22
+```

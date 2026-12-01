@@ -45,5 +45,13 @@ if [ ! -f .env ]; then
 fi
 
 # Même démarrage qu'en local, mais avec l'image publiée, sans rien construire.
-docker compose pull
+# Plusieurs essais : un raté réseau passager vers ghcr.io laissait sinon le serveur sans application.
+for attempt in 1 2 3 4 5; do
+  docker compose pull && break
+  if [ "$attempt" -eq 5 ]; then
+    echo "Images introuvables après 5 essais" >&2
+    exit 1
+  fi
+  sleep 15
+done
 docker compose up -d --no-build

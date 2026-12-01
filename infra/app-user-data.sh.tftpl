@@ -1,0 +1,86 @@
+#!/bin/bash
+# Serveur d'application de la plateforme, généré par OpenTofu (infra/server.tf) pour App a et App b.
+# Exécuté une seule fois, en root, au premier démarrage. Journal : /var/log/cloud-init-output.log
+# La base n'est pas sur ce serveur : c'est la base RDS de l'étage Data, partagée par les deux serveurs.
+# Pas de set -x : le mot de passe de la base ne doit pas apparaître dans le journal.
+
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+# cloud-init ne définit pas toujours HOME, dont git et docker ont besoin.
+export HOME=/root
+
+# security.ubuntu.com répond très lentement depuis le Learner Lab : on prend aussi les mises à jour
+# de sécurité sur le miroir Ubuntu d'AWS, déjà utilisé pour le reste des paquets.
+sources=/etc/apt/sources.list.d/ubuntu.sources
+mirror=$(grep -m1 -oE 'http://[a-z0-9.-]+\.ec2\.archive\.ubuntu\.com/ubuntu' "$sources" || true)
+if [ -n "$mirror" ]; then
+  sed -i "s#http://security.ubuntu.com/ubuntu#$mirror#" "$sources"
+fi
+
+# Docker, Git, et le client PostgreSQL pour charger le dump. Tout passe par la NAT.
+apt-get update
+apt-get install -y docker.io git postgresql-client
+systemctl enable --now docker
+
+# Le dépôt apporte le dump de la base et les photos d'origine.
+if [ ! -d /opt/logisud/.git ]; then
+  git clone --depth 1 https://github.com/Kaynoooo/infal200-larziz.git /opt/logisud
+fi
+
+# Connexion à la base RDS, chiffrée (TLS exigé par RDS PostgreSQL 16).
+db_url="postgresql://logisud:${db_password}@${db_host}:5432/logisud?sslmode=require"
+install -d -m 700 /etc/logisud
+(umask 077 && printf 'DATABASE_URL=%s\nLOAD_ENDPOINT_ENABLED=false\n' "$db_url" > /etc/logisud/app.env)
+
+echo "Attente de la base RDS"
+for attempt in $(seq 1 30); do
+  psql "$db_url" -qAt -c 'SELECT 1' >/dev/null 2>&1 && break
+  if [ "$attempt" -eq 30 ]; then
+    echo "Base RDS injoignable" >&2
+    exit 1
+  fi
+  sleep 10
+done
+
+# Charge le dump une seule fois : le premier serveur prend un verrou et charge la base,
+# le second attend le verrou, puis voit que la table existe déjà.
+psql "$db_url" -v ON_ERROR_STOP=1 -qAt <<'SQL'
+SELECT pg_advisory_lock(4242);
+SELECT to_regclass('public.deliveries') IS NULL AS vide \gset
+\if :vide
+\echo 'Base vide : chargement du dump'
+\i /opt/logisud/app/data/onprem-dump.sql
+\else
+\echo 'Base déjà chargée'
+\endif
+SELECT pg_advisory_unlock(4242);
+SQL
+
+# L'image publiée par la CI, avec plusieurs essais : un raté réseau passager vers ghcr.io
+# laissait sinon le serveur sans application.
+for attempt in 1 2 3 4 5; do
+  docker pull "${image}" && break
+  if [ "$attempt" -eq 5 ]; then
+    echo "Image introuvable après 5 essais" >&2
+    exit 1
+  fi
+  sleep 15
+done
+
+# Photos d'origine copiées dans le volume des photos, comme photos-init dans compose.yaml.
+docker volume create photos >/dev/null
+docker run --rm --read-only \
+  -v /opt/logisud/app/data/onprem-storage:/seed:ro \
+  -v photos:/srv/logisud/storage \
+  "${image}" cp -R /seed/. /srv/logisud/storage/
+
+# L'application, avec le même durcissement que compose.yaml, sur le port ${app_port} du serveur.
+docker rm -f app >/dev/null 2>&1 || true
+docker run -d --name app --restart unless-stopped \
+  -p ${app_port}:8000 \
+  --env-file /etc/logisud/app.env \
+  -v photos:/srv/logisud/storage \
+  --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  "${image}"
