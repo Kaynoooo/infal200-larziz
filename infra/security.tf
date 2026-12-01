@@ -79,3 +79,13 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
   to_port                      = 5432
   referenced_security_group_id = aws_security_group.app.id
 }
+
+# Entre les deux bases de l'étage Data (principale en Data a, réplica en Data b).
+resource "aws_vpc_security_group_ingress_rule" "db_from_db" {
+  security_group_id            = aws_security_group.db.id
+  description                  = "PostgreSQL entre Data a et Data b"
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+  referenced_security_group_id = aws_security_group.db.id
+}

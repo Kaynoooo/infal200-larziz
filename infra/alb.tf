@@ -19,9 +19,9 @@ resource "aws_lb_target_group" "app" {
   vpc_id               = aws_vpc.main.id
   deregistration_delay = 30
 
-  # Un serveur ne reçoit du trafic que s'il répond sur /health/live.
+  # Un serveur ne reçoit du trafic que s'il est prêt, base comprise (/health/ready).
   health_check {
-    path                = "/health/live"
+    path                = "/health/ready"
     matcher             = "200"
     interval            = 15
     timeout             = 5
@@ -34,9 +34,12 @@ resource "aws_lb_target_group" "app" {
   }
 }
 
+# Les deux serveurs, App a et App b : le répartiteur alterne entre eux.
 resource "aws_lb_target_group_attachment" "app" {
+  for_each = aws_instance.app
+
   target_group_arn = aws_lb_target_group.app.arn
-  target_id        = aws_instance.app.id
+  target_id        = each.value.id
   port             = local.app_port
 }
 

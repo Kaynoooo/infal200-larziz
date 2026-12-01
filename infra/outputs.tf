@@ -3,19 +3,24 @@ output "app_url" {
   value       = "http://${aws_lb.app.dns_name}"
 }
 
-output "instance_id" {
-  description = "Identifiant du serveur de l'application."
-  value       = aws_instance.app.id
+output "app_servers" {
+  description = "Serveurs d'application par zone : identifiant et adresse privée (ils n'ont pas d'adresse publique)."
+  value       = { for zone, instance in aws_instance.app : zone => "${instance.id} ${instance.private_ip}" }
 }
 
-output "instance_private_ip" {
-  description = "Adresse privée du serveur, dans l'étage App (il n'a pas d'adresse publique)."
-  value       = aws_instance.app.private_ip
+output "shell_commands" {
+  description = "Terminal sur chaque serveur par Session Manager (plugin Session Manager requis), sans SSH ni clé."
+  value       = { for zone, instance in aws_instance.app : zone => "aws ssm start-session --target ${instance.id}" }
 }
 
-output "shell_command" {
-  description = "Terminal sur le serveur par Session Manager (plugin Session Manager requis), sans SSH ni clé."
-  value       = "aws ssm start-session --target ${aws_instance.app.id}"
+output "db_endpoint" {
+  description = "Base principale (Data a), joignable seulement depuis les serveurs d'application."
+  value       = aws_db_instance.main.address
+}
+
+output "db_replica_endpoint" {
+  description = "Réplica en lecture (Data b), à promouvoir si la zone a tombe."
+  value       = var.db_replica ? aws_db_instance.replica[0].address : null
 }
 
 output "vpc_id" {
