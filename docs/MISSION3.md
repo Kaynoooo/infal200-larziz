@@ -12,7 +12,7 @@ Trois étages de sous-réseaux (public, application, base), doublés dans deux z
 flowchart TB
     internet(["Internet"])
 
-    subgraph vpc["VPC logisud · 10.20.0.0/22"]
+    subgraph vpc["VPC logisud · 10.20.0.0/23"]
         direction TB
         igw["Internet gateway"]
         subgraph za["Zone a · us-east-1a"]
