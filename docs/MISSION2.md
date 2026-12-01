@@ -14,6 +14,20 @@ bash scripts/server-down.sh    # supprime le serveur et son pare-feu
 
 Le script refuse de créer un deuxième serveur si le premier existe encore : il faut d'abord lancer `server-down.sh`.
 
+### Avec OpenTofu
+
+Le même serveur est aussi décrit en code dans [`infra/`](../infra/README.md), avec le même script de démarrage :
+
+```bash
+cd infra
+tofu init                                  # la première fois sur un poste
+time tofu apply                            # crée le serveur et attend qu'il réponde
+$(tofu output -raw shell_command)          # terminal sur le serveur (Session Manager)
+tofu destroy                               # supprime le serveur et son pare-feu
+```
+
+Utilisez l'un ou l'autre, pas les deux à la fois : un serveur créé par OpenTofu se supprime avec `tofu destroy`.
+
 ## Chronométrage
 
 `server-up.sh` mesure chaque étape et affiche un résumé à la fin. Mesure du 30 novembre 2026 :

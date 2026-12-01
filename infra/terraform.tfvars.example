@@ -1,11 +1,6 @@
-# Copiez ce fichier en terraform.tfvars (jamais commité) et mettez-y les adresses de l'équipe.
-# Votre adresse publique : curl -s https://checkip.amazonaws.com
-admin_cidrs = [
-  "203.0.113.10/32",
-]
+# Aucune valeur n'est obligatoire : les valeurs par défaut reproduisent scripts/server-up.sh.
+# Pour en changer, copiez ce fichier en terraform.tfvars (jamais commité).
 
-# Valeurs par défaut, à changer seulement si besoin :
-# instance_type     = "t3.micro"
-# availability_zone = "us-east-1b"
-# ami_id            = "ami-000d209a4fc9822c4"
-# wait_for_app      = true
+# instance_type = "t3.small"
+# name          = "logisud-server"
+# wait_for_app  = true
