@@ -16,7 +16,6 @@ provider "aws" {
   default_tags {
     tags = {
       Project   = "logisud"
-      Mission   = "2"
       ManagedBy = "opentofu"
     }
   }

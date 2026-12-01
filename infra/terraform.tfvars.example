@@ -1,6 +1,8 @@
-# Aucune valeur n'est obligatoire : les valeurs par défaut reproduisent scripts/server-up.sh.
+# Aucune valeur n'est obligatoire : les valeurs par défaut construisent le réseau de docs/MISSION3.md
+# et y placent le serveur de scripts/server-up.sh.
 # Pour en changer, copiez ce fichier en terraform.tfvars (jamais commité).
 
+# nat_per_zone  = false   # true : une NAT par zone (environ 1 $ de plus par jour)
+# server_zone   = "a"     # "b" : déplace le serveur dans l'étage App de la zone b
 # instance_type = "t3.small"
-# name          = "logisud-server"
 # wait_for_app  = true
