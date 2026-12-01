@@ -1,5 +1,6 @@
-# Mission 2 : le serveur de scripts/server-up.sh, décrit en OpenTofu.
-# Même image, même type, même pare-feu, même script de démarrage (scripts/server-user-data.sh).
+# Le serveur de la mission 2 (scripts/server-up.sh), placé dans l'étage App du réseau de la mission 3 :
+# sans IP publique, joignable seulement par le répartiteur de charge, administré par Session Manager.
+# La base tourne encore dans un conteneur sur ce serveur ; elle passera dans l'étage Data en mission 6.
 
 locals {
   # Port de l'application sur le serveur : APP_PORT=80 dans le .env écrit par server-user-data.sh.
@@ -11,46 +12,14 @@ data "aws_ssm_parameter" "ubuntu" {
   name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 }
 
-# Réseau par défaut du compte : on le retrouve dans n'importe quel compte Learner Lab.
-data "aws_vpc" "default" {
-  default = true
-}
-
-# Pare-feu : seul le site web est ouvert. Aucun port d'administration, pas de SSH (22).
-resource "aws_security_group" "app" {
-  name        = var.name
-  description = "Logisud mission 2 - web only, admin through Session Manager"
-  vpc_id      = data.aws_vpc.default.id
-
-  tags = {
-    Name = var.name
-  }
-}
-
-resource "aws_vpc_security_group_ingress_rule" "http" {
-  security_group_id = aws_security_group.app.id
-  description       = "Site web, acces public"
-  ip_protocol       = "tcp"
-  from_port         = local.app_port
-  to_port           = local.app_port
-  cidr_ipv4         = "0.0.0.0/0"
-}
-
-resource "aws_vpc_security_group_egress_rule" "all" {
-  security_group_id = aws_security_group.app.id
-  description       = "Tout le trafic sortant (paquets, depot, images Docker)"
-  ip_protocol       = "-1"
-  cidr_ipv4         = "0.0.0.0/0"
-}
-
-# Le serveur. Pas de paire de clés : personne ne peut s'y connecter en SSH, même avec une clé.
-# L'administration passe par Session Manager, grâce au rôle LabRole du profil d'instance.
+# Pas de paire de clés et pas d'IP publique : personne ne peut s'y connecter en SSH.
 resource "aws_instance" "app" {
   ami                         = data.aws_ssm_parameter.ubuntu.insecure_value
   instance_type               = var.instance_type
   iam_instance_profile        = var.instance_profile
+  subnet_id                   = aws_subnet.this["app-${var.server_zone}"].id
   vpc_security_group_ids      = [aws_security_group.app.id]
-  associate_public_ip_address = true
+  associate_public_ip_address = false
 
   # Le même script de démarrage que server-up.sh ; le modifier recrée le serveur.
   user_data                   = file("${path.module}/../scripts/server-user-data.sh")
@@ -71,10 +40,14 @@ resource "aws_instance" "app" {
     # sans remplacer celui qui tourne à chaque tofu apply.
     ignore_changes = [ami]
   }
+
+  # Le script de démarrage télécharge Docker et le dépôt : la sortie par la NAT doit être prête.
+  depends_on = [aws_route_table_association.this, aws_nat_gateway.this]
 }
 
-# Fait durer tofu apply jusqu'à ce que le serveur soit utilisable, comme les étapes 5 et 6
-# de server-up.sh : `time tofu apply` donne alors la durée complète de reconstruction.
+# Fait durer tofu apply jusqu'à ce que la plateforme soit utilisable : l'application répond
+# à travers le répartiteur de charge, puis le serveur est « Online » dans Session Manager.
+# `time tofu apply` donne alors la durée complète de reconstruction.
 resource "terraform_data" "app_ready" {
   count = var.wait_for_app ? 1 : 0
 
@@ -83,10 +56,10 @@ resource "terraform_data" "app_ready" {
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     command     = <<-EOT
-      url="http://${aws_instance.app.public_ip}/health/live"
+      url="http://${aws_lb.app.dns_name}/health/live"
       deadline=$(( $(date +%s) + 900 ))
 
-      echo "Attente de l'application sur $url (installation de Docker et démarrage, quelques minutes)"
+      echo "Attente de l'application sur $url (installation de Docker, puis contrôles du répartiteur)"
       until curl -fs --max-time 5 "$url" >/dev/null; do
         if [ "$(date +%s)" -ge "$deadline" ]; then
           echo "L'application ne répond pas après 15 minutes. Journal : sudo tail -50 /var/log/cloud-init-output.log" >&2
@@ -109,4 +82,6 @@ resource "terraform_data" "app_ready" {
       echo "Session Manager prêt"
     EOT
   }
+
+  depends_on = [aws_lb_listener.http, aws_lb_target_group_attachment.app]
 }
