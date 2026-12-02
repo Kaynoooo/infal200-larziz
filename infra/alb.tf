@@ -34,14 +34,8 @@ resource "aws_lb_target_group" "app" {
   }
 }
 
-# Les deux serveurs, App a et App b : le répartiteur alterne entre eux.
-resource "aws_lb_target_group_attachment" "app" {
-  for_each = aws_instance.app
-
-  target_group_arn = aws_lb_target_group.app.arn
-  target_id        = each.value.id
-  port             = local.app_port
-}
+# Les serveurs ne sont pas inscrits ici : le groupe Auto Scaling (server.tf) inscrit lui-même
+# chaque serveur qu'il lance dans ce groupe cible, et le retire avant de le supprimer.
 
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.app.arn

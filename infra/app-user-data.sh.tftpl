@@ -1,5 +1,5 @@
 #!/bin/bash
-# Serveur d'application de la plateforme, généré par OpenTofu (infra/server.tf) pour App a et App b.
+# Serveur d'application de la plateforme, lancé par le groupe Auto Scaling (infra/server.tf) dans App a ou App b.
 # Exécuté une seule fois, en root, au premier démarrage. Journal : /var/log/cloud-init-output.log
 # La base n'est pas sur ce serveur : c'est la base RDS de l'étage Data, partagée par les deux serveurs.
 # Pas de set -x : le mot de passe de la base ne doit pas apparaître dans le journal.
@@ -31,7 +31,8 @@ fi
 # Connexion à la base RDS, chiffrée (TLS exigé par RDS PostgreSQL 16).
 db_url="postgresql://logisud:${db_password}@${db_host}:5432/logisud?sslmode=require"
 install -d -m 700 /etc/logisud
-(umask 077 && printf 'DATABASE_URL=%s\nLOAD_ENDPOINT_ENABLED=false\n' "$db_url" > /etc/logisud/app.env)
+# LOAD_ENDPOINT_ENABLED ouvre POST /api/load/cpu, seulement pendant un test de charge (variable load_test).
+(umask 077 && printf 'DATABASE_URL=%s\nLOAD_ENDPOINT_ENABLED=%s\n' "$db_url" "${load_endpoint_enabled}" > /etc/logisud/app.env)
 
 echo "Attente de la base RDS"
 for attempt in $(seq 1 30); do
