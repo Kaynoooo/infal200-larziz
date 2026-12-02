@@ -3,14 +3,19 @@ output "app_url" {
   value       = "http://${aws_lb.app.dns_name}"
 }
 
-output "app_servers" {
-  description = "Serveurs d'application par zone : identifiant et adresse privée (ils n'ont pas d'adresse publique)."
-  value       = { for zone, instance in aws_instance.app : zone => "${instance.id} ${instance.private_ip}" }
+output "asg_name" {
+  description = "Nom du groupe Auto Scaling des serveurs d'application."
+  value       = aws_autoscaling_group.app.name
 }
 
-output "shell_commands" {
-  description = "Terminal sur chaque serveur par Session Manager (plugin Session Manager requis), sans SSH ni clé."
-  value       = { for zone, instance in aws_instance.app : zone => "aws ssm start-session --target ${instance.id}" }
+output "target_group_arn" {
+  description = "Groupe cible du répartiteur, où le groupe Auto Scaling inscrit ses serveurs."
+  value       = aws_lb_target_group.app.arn
+}
+
+output "list_servers_command" {
+  description = "Liste les serveurs du groupe : identifiant, zone, état. Terminal sur l'un d'eux : aws ssm start-session --target <id>."
+  value       = "aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names ${aws_autoscaling_group.app.name} --query 'AutoScalingGroups[0].Instances[].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]' --output table"
 }
 
 output "db_endpoint" {

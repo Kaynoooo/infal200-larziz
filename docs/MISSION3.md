@@ -2,7 +2,7 @@
 
 Dans le datacenter, la base n'était joignable que depuis le serveur web, derrière un pare-feu. Sur AWS, Logisud attend au moins le même niveau d'isolement, et la plateforme doit survivre à la perte d'une zone de disponibilité.
 
-**État :** construit en OpenTofu dans [`infra/`](../infra/README.md). `tofu apply` crée tout le schéma : répartiteur de charge dans Public a et b, un serveur d'application dans App a et un dans App b, base RDS PostgreSQL principale dans Data a et son réplica dans Data b. `tofu destroy` supprime tout.
+**État :** construit en OpenTofu dans [`infra/`](../infra/README.md). `tofu apply` crée tout le schéma : répartiteur de charge dans Public a et b, serveurs d'application dans App a et App b (depuis la mission 4, un groupe Auto Scaling de 2 à 6 serveurs), base RDS PostgreSQL principale dans Data a et son réplica dans Data b. `tofu destroy` supprime tout.
 
 ## Le schéma
 
@@ -124,7 +124,7 @@ Après `tofu apply` dans `infra/` :
 
 ```bash
 curl -fsS "$(tofu output -raw app_url)/api/stats"       # l'application répond par le répartiteur, 500 livraisons
-tofu output app_servers                                  # deux serveurs, adresses privées en 10.20.1.x seulement
+eval "$(tofu output -raw list_servers_command)"         # les serveurs du groupe, répartis sur les deux zones
 tofu output db_endpoint db_replica_endpoint              # base principale (Data a) et réplica (Data b)
 tofu output subnets                                      # les six sous-réseaux et leurs plages
 aws ec2 describe-route-tables --filters Name=tag:Name,Values=logisud-data \

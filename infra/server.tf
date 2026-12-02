@@ -1,6 +1,7 @@
-# Étage App de MISSION3.md : un serveur d'application dans App a et un dans App b,
-# derrière le répartiteur de charge. Sans IP publique, administrés par Session Manager.
-# Les deux utilisent la même base RDS (database.tf).
+# Étage App de MISSION3.md, rendu élastique par la mission 4 : un groupe Auto Scaling
+# lance de 2 à 6 serveurs d'application dans App a et App b, derrière le répartiteur de charge.
+# AWS ajoute des serveurs quand le processeur moyen dépasse la cible, et en retire quand il redescend.
+# Les serveurs n'ont pas d'IP publique et s'administrent par Session Manager ; tous utilisent la base RDS.
 
 locals {
   # Port de l'application sur chaque serveur, celui que contrôle le répartiteur de charge.
@@ -13,25 +14,27 @@ data "aws_ssm_parameter" "ubuntu" {
   name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 }
 
-# Pas de paire de clés et pas d'IP publique : personne ne peut s'y connecter en SSH.
-resource "aws_instance" "app" {
-  for_each = local.zones
+# Le modèle de serveur : ce que l'Auto Scaling lance à chaque fois qu'il ajoute un serveur.
+resource "aws_launch_template" "app" {
+  name                   = var.name
+  description            = "Serveur d'application Logisud"
+  image_id               = data.aws_ssm_parameter.ubuntu.insecure_value
+  instance_type          = var.instance_type
+  vpc_security_group_ids = [aws_security_group.app.id]
+  update_default_version = true
 
-  ami                         = data.aws_ssm_parameter.ubuntu.insecure_value
-  instance_type               = var.instance_type
-  iam_instance_profile        = var.instance_profile
-  subnet_id                   = aws_subnet.this["app-${each.key}"].id
-  vpc_security_group_ids      = [aws_security_group.app.id]
-  associate_public_ip_address = false
+  iam_instance_profile {
+    name = var.instance_profile
+  }
 
-  # Script de démarrage avec l'adresse et le mot de passe de la base ; le modifier recrée les serveurs.
-  user_data = templatefile("${path.module}/app-user-data.sh.tftpl", {
-    db_host     = aws_db_instance.main.address
-    db_password = random_password.db.result
-    image       = local.image
-    app_port    = local.app_port
-  })
-  user_data_replace_on_change = true
+  # Script de démarrage avec l'adresse et le mot de passe de la base.
+  user_data = base64encode(templatefile("${path.module}/app-user-data.sh.tftpl", {
+    db_host               = aws_db_instance.main.address
+    db_password           = random_password.db.result
+    image                 = local.image
+    app_port              = local.app_port
+    load_endpoint_enabled = var.load_test
+  }))
 
   # IMDSv2 obligatoire.
   metadata_options {
@@ -39,27 +42,99 @@ resource "aws_instance" "app" {
     http_tokens   = "required"
   }
 
-  tags = {
-    Name = "${var.name}-${each.key}"
+  # Mesure du processeur chaque minute (au lieu de 5) : l'Auto Scaling réagit plus vite.
+  monitoring {
+    enabled = true
+  }
+
+  tag_specifications {
+    resource_type = "instance"
+    tags = {
+      Name      = var.name
+      Project   = "logisud"
+      ManagedBy = "opentofu"
+    }
   }
 
   lifecycle {
     # Canonical publie régulièrement une nouvelle image : elle sert aux prochains serveurs,
-    # sans remplacer ceux qui tournent à chaque tofu apply.
-    ignore_changes = [ami]
+    # sans créer une nouvelle version du modèle à chaque tofu apply.
+    ignore_changes = [image_id]
   }
 
   # Le script de démarrage télécharge Docker, le dépôt et l'image : la sortie par la NAT doit être prête.
   depends_on = [aws_route_table_association.this, aws_nat_gateway.this]
 }
 
-# Fait durer tofu apply jusqu'à ce que la plateforme soit utilisable : les deux serveurs sont
-# « healthy » dans le répartiteur, l'application répond, et Session Manager voit les deux serveurs.
-# `time tofu apply` donne alors la durée complète de reconstruction.
+# Le groupe Auto Scaling : il garde entre asg_min et asg_max serveurs, répartis sur App a et App b,
+# et les inscrit lui-même dans le groupe cible du répartiteur.
+resource "aws_autoscaling_group" "app" {
+  name                = var.name
+  min_size            = var.asg_min
+  max_size            = var.asg_max
+  vpc_zone_identifier = [aws_subnet.this["app-a"].id, aws_subnet.this["app-b"].id]
+  target_group_arns   = [aws_lb_target_group.app.arn]
+
+  # Un serveur que le répartiteur juge malade est remplacé. Le délai de grâce laisse
+  # au nouveau serveur le temps d'installer Docker et de démarrer l'application.
+  health_check_type         = "ELB"
+  health_check_grace_period = 300
+  default_instance_warmup   = 120
+
+  launch_template {
+    id      = aws_launch_template.app.id
+    version = aws_launch_template.app.latest_version
+  }
+
+  # Une nouvelle version du modèle (script de démarrage modifié, load_test changé) remplace
+  # les serveurs un par un, en gardant au moins la moitié en service.
+  instance_refresh {
+    strategy = "Rolling"
+    preferences {
+      min_healthy_percentage = 50
+    }
+  }
+
+  # Courbes du nombre de serveurs dans la console (onglet Surveillance du groupe).
+  metrics_granularity = "1Minute"
+  enabled_metrics = [
+    "GroupDesiredCapacity",
+    "GroupInServiceInstances",
+    "GroupPendingInstances",
+    "GroupTerminatingInstances",
+  ]
+
+  tag {
+    key                 = "Name"
+    value               = var.name
+    propagate_at_launch = true
+  }
+
+  # desired_capacity n'est pas fixé : c'est la règle d'Auto Scaling qui le pilote.
+}
+
+# La règle : garder le processeur moyen du groupe autour de cpu_target %.
+# Au-dessus, AWS ajoute des serveurs en quelques minutes ; en dessous pendant environ
+# 15 minutes, il en retire, jamais sous asg_min.
+resource "aws_autoscaling_policy" "cpu" {
+  name                   = "${var.name}-cpu-${var.cpu_target}"
+  autoscaling_group_name = aws_autoscaling_group.app.name
+  policy_type            = "TargetTrackingScaling"
+
+  target_tracking_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ASGAverageCPUUtilization"
+    }
+    target_value = var.cpu_target
+  }
+}
+
+# Fait durer tofu apply jusqu'à ce que la plateforme soit utilisable : au moins asg_min serveurs
+# « healthy » dans le répartiteur, et l'application qui répond.
 resource "terraform_data" "app_ready" {
   count = var.wait_for_app ? 1 : 0
 
-  triggers_replace = [for instance in aws_instance.app : instance.id]
+  triggers_replace = [aws_autoscaling_group.app.arn, aws_launch_template.app.latest_version]
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
@@ -68,11 +143,11 @@ resource "terraform_data" "app_ready" {
       deadline=$(( $(date +%s) + 1200 ))
       fail() { echo "$1. Journal d'un serveur : sudo tail -50 /var/log/cloud-init-output.log" >&2; exit 1; }
 
-      echo "Attente des ${length(aws_instance.app)} serveurs en bonne santé dans le répartiteur"
+      echo "Attente d'au moins ${var.asg_min} serveurs en bonne santé dans le répartiteur"
       until [ "$(aws elbv2 describe-target-health --region ${var.region} \
           --target-group-arn ${aws_lb_target_group.app.arn} \
           --query "length(TargetHealthDescriptions[?TargetHealth.State=='healthy'])" \
-          --output text | tr -d '\r')" = "${length(aws_instance.app)}" ]; do
+          --output text | tr -d '\r')" -ge ${var.asg_min} ]; do
         [ "$(date +%s)" -ge "$deadline" ] && fail "Serveurs pas en bonne santé après 20 minutes"
         sleep 10
       done
@@ -82,18 +157,8 @@ resource "terraform_data" "app_ready" {
         sleep 5
       done
       echo "Application prête : $url"
-
-      for id in ${join(" ", [for instance in aws_instance.app : instance.id])}; do
-        until [ "$(aws ssm describe-instance-information --region ${var.region} \
-            --filters Key=InstanceIds,Values=$id \
-            --query 'InstanceInformationList[0].PingStatus' --output text | tr -d '\r')" = "Online" ]; do
-          [ "$(date +%s)" -ge "$deadline" ] && fail "$id absent de Session Manager"
-          sleep 5
-        done
-        echo "Session Manager prêt pour $id"
-      done
     EOT
   }
 
-  depends_on = [aws_lb_listener.http, aws_lb_target_group_attachment.app]
+  depends_on = [aws_lb_listener.http, aws_autoscaling_group.app]
 }

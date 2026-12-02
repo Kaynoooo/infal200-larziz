@@ -1,6 +1,11 @@
-# Aucune valeur n'est obligatoire : les valeurs par défaut construisent tout le schéma de docs/MISSION3.md.
+# Aucune valeur n'est obligatoire : les valeurs par défaut construisent tout le schéma de docs/MISSION3.md,
+# avec le groupe Auto Scaling de la mission 4.
 # Pour en changer, copiez ce fichier en terraform.tfvars (jamais commité).
 
+# asg_min           = 2              # au moins un serveur par zone
+# asg_max           = 6              # plafond sûr dans le Learner Lab
+# cpu_target        = 50             # processeur moyen visé par l'Auto Scaling, en %
+# load_test         = false          # true : ouvre POST /api/load/cpu pour un test de charge
 # nat_per_zone      = false          # true : une NAT par zone (environ 1 $ de plus par jour)
 # db_replica        = true           # false : pas de réplica dans Data b (moins cher)
 # instance_type     = "t3.small"

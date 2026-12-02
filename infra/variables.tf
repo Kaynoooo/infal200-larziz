@@ -11,9 +11,43 @@ variable "nat_per_zone" {
 }
 
 variable "name" {
-  description = "Préfixe du nom des serveurs d'application : <name>-a et <name>-b."
+  description = "Nom du groupe Auto Scaling, du modèle de serveur et des serveurs d'application."
   type        = string
   default     = "logisud-app"
+}
+
+variable "asg_min" {
+  description = "Nombre minimal de serveurs d'application : au moins un par zone, pour survivre à la perte d'une zone."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.asg_min >= 2
+    error_message = "asg_min vaut au moins 2 : un serveur par zone."
+  }
+}
+
+variable "asg_max" {
+  description = "Nombre maximal de serveurs d'application. Le Learner Lab plafonne à 9 instances : 6 laissent de la marge."
+  type        = number
+  default     = 6
+
+  validation {
+    condition     = var.asg_max <= 6
+    error_message = "asg_max vaut au plus 6 dans le Learner Lab."
+  }
+}
+
+variable "cpu_target" {
+  description = "Processeur moyen (en %) que l'Auto Scaling cherche à maintenir sur le groupe."
+  type        = number
+  default     = 50
+}
+
+variable "load_test" {
+  description = "Si true, ouvre POST /api/load/cpu sur les serveurs, pour un test de charge. À laisser à false en dehors des tests."
+  type        = bool
+  default     = false
 }
 
 variable "instance_type" {
